@@ -97,7 +97,7 @@ A workflow contains jobs, and a job contains steps. Jobs run in parallel unless 
 | `permissions: contents: read` | The job can read the code but not change it |
 | `cancel-in-progress: true` | A new push cancels a run still in progress on the same branch |
 | `env: NODE_VERSION` | Node version, defined once and used as `${{ env.NODE_VERSION }}` |
-| `runs-on: ubuntu-latest` | Use a Linux machine provided by GitHub |
+| `runs-on: ubuntu-24.04` | Use a Linux machine provided by GitHub. Pinned to 24.04 because Playwright 1.58.2 does not support 26.04, which `ubuntu-latest` now means |
 | `timeout-minutes: 30` | Stop the job if it hangs |
 
 ### Steps
@@ -159,5 +159,6 @@ npx playwright show-report
 | Push rejected: "fetch first" | GitHub has commits you don't. Run `git pull`, then push again |
 | Workflow does not start | Check that you pushed to `main` and that the file is in `.github/workflows/` |
 | `npm ci` fails | `package.json` and `package-lock.json` don't match. Run `npm install` and commit the lock file |
+| "Install Playwright browsers" fails | The installed Playwright version may not support the machine's Ubuntu version. Check `runs-on`, or upgrade Playwright |
 | Tests fail only on GitHub | Download the report and check the screenshot and error, then re-run |
 | "Deploy – Production" shows as skipped | Expected in this repository |
