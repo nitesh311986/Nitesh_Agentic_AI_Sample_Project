@@ -26,6 +26,9 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Claude Code worktrees (local copies of this repo)
+.claude/worktrees/
+
 # Playwright test artifacts
 playwright-report/
 test-results/

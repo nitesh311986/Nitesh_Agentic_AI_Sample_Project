@@ -4,6 +4,8 @@ const BASE_URL      = 'https://eventhub.rahulshettyacademy.com';
 const USER_EMAIL    = 'rahulshetty1@gmail.com';
 const USER_PASSWORD = 'Magiclife1!';
 
+const CUSTOMER = { name: 'Test User', email: 'testuser@example.com', phone: '9876543210' };
+
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 async function login(page) {
@@ -17,29 +19,31 @@ async function login(page) {
 
 /**
  * Books the first available (non-sold-out) event on the events page.
- * Returns { bookingRef, eventTitle } from the confirmation card.
+ * Returns { bookingRef, eventTitle, eventPrice }; eventPrice is the formatted
+ * per-ticket price from the event card, e.g. "$1,499".
  * Precondition: user must be logged in before calling.
  */
 async function bookEvent(page) {
   await page.goto(`${BASE_URL}/events`);
 
-  // Pick the first card that has a visible "Book Now" button (not sold out)
+  // Sold-out cards share the book-now-btn test id but read "Sold Out", so match on text
   const firstCard = page.getByTestId('event-card').filter({
-    has: page.getByTestId('book-now-btn'),
+    has: page.getByTestId('book-now-btn').filter({ hasText: 'Book Now' }),
   }).first();
   await expect(firstCard).toBeVisible();
 
-  // Capture title before navigating away
+  // Capture title and price before navigating away
   const eventTitle = (await firstCard.locator('h3').textContent())?.trim() ?? '';
-  console.log(`Booking event: "${eventTitle}"`);
+  const eventPrice = (await firstCard.getByText(/^\$[\d,]+$/).textContent())?.trim() ?? '';
+  console.log(`Booking event: "${eventTitle}" at ${eventPrice}`);
 
   await firstCard.getByTestId('book-now-btn').click();
   await expect(page).toHaveURL(/\/events\/\d+/);
 
   // Fill booking form
-  await page.getByLabel('Full Name').fill('Test User');
-  await page.locator('#customer-email').fill('testuser@example.com');
-  await page.getByPlaceholder('+91 98765 43210').fill('9876543210');
+  await page.getByLabel('Full Name').fill(CUSTOMER.name);
+  await page.locator('#customer-email').fill(CUSTOMER.email);
+  await page.getByPlaceholder('+91 98765 43210').fill(CUSTOMER.phone);
   await page.locator('.confirm-booking-btn').click();
 
   // Wait for confirmation card
@@ -47,7 +51,21 @@ async function bookEvent(page) {
   await expect(refEl).toBeVisible();
   const bookingRef = (await refEl.textContent())?.trim() ?? '';
   console.log(`Booking confirmed. Ref: ${bookingRef}`);
-  return { bookingRef, eventTitle };
+  return { bookingRef, eventTitle, eventPrice };
+}
+
+/** Booking detail section card (innermost div containing the section heading). */
+function detailSection(page, title) {
+  return page.locator('div').filter({
+    has: page.getByRole('heading', { name: title, exact: true }),
+  }).last();
+}
+
+/** Label/value row inside a booking detail section (innermost div containing the label). */
+function detailRow(page, sectionTitle, label) {
+  return detailSection(page, sectionTitle).locator('div').filter({
+    has: page.getByText(label, { exact: true }),
+  }).last();
 }
 
 /**
@@ -72,7 +90,7 @@ test.describe('Booking Management — Critical Happy Paths', () => {
     // -- Step 1: Login, clear state, create one booking --
     await login(page);
     await clearBookings(page);
-    const { bookingRef, eventTitle } = await bookEvent(page);
+    const { bookingRef, eventTitle, eventPrice } = await bookEvent(page);
 
     // -- Step 2: Navigate to /bookings --
     await page.goto(`${BASE_URL}/bookings`);
@@ -80,41 +98,57 @@ test.describe('Booking Management — Critical Happy Paths', () => {
     // -- Step 3: Assert booking card appears with correct data --
     const card = page.getByTestId('booking-card').filter({ hasText: bookingRef });
     await expect(card).toBeVisible();
-    await expect(card).toContainText(eventTitle);
-    await expect(card).toContainText('confirmed');
-    await expect(card).toContainText(bookingRef);
+    await expect(card.getByRole('heading', { name: eventTitle, exact: true })).toBeVisible();
+    await expect(card.getByText('confirmed', { exact: true })).toBeVisible();
+
+    // -- Step 4: Assert quantity and total (one ticket, so total equals the event price) --
+    await expect(card).toContainText(/\b1 ticket\b/);
+    await expect(card.getByText(eventPrice, { exact: true })).toBeVisible();
+
+    // -- Step 5: Assert the card links to the booking detail page --
+    await expect(card.getByRole('link', { name: 'View Details' })).toHaveAttribute('href', /\/bookings\/\d+$/);
   });
 
-  // TC-002 ───────────────────────────────────────────────────────────────────
+  // TC-002 + TC-505 ──────────────────────────────────────────────────────────
   test('TC-002: shows all sections on booking detail page', async ({ page }) => {
     // -- Step 1: Login, clear state, create one booking --
     await login(page);
     await clearBookings(page);
-    const { bookingRef, eventTitle } = await bookEvent(page);
+    const { bookingRef, eventTitle, eventPrice } = await bookEvent(page);
 
     // -- Step 2: Navigate to /bookings and click View Details --
     await page.goto(`${BASE_URL}/bookings`);
     const card = page.getByTestId('booking-card').filter({ hasText: bookingRef });
     await card.getByRole('link', { name: 'View Details' }).click();
-    await expect(page).toHaveURL(/\/bookings\/\d+/);
+    await expect(page).toHaveURL(/\/bookings\/\d+$/);
+    const bookingId = new URL(page.url()).pathname.split('/').pop();
 
-    // -- Step 3: Verify breadcrumb shows booking ref --
-    await expect(page.locator('span.font-mono.font-bold').first()).toContainText(bookingRef);
+    // -- Step 3: Verify breadcrumb (TC-505) and header both show the booking ref --
+    const breadcrumb = page.getByRole('main').getByRole('navigation');
+    await expect(breadcrumb.getByRole('link', { name: 'My Bookings' })).toBeVisible();
+    await expect(breadcrumb.getByText(bookingRef, { exact: true })).toBeVisible();
+    await expect(page.locator('span.font-mono.font-bold')).toHaveText(bookingRef);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(eventTitle);
 
-    // -- Step 4: Verify event details section --
-    await expect(page.getByText('Event Details')).toBeVisible();
-    await expect(page.getByText(eventTitle).first()).toBeVisible();
+    // -- Step 4: Verify event details section (all fields populated) --
+    await expect(detailRow(page, 'Event Details', 'Event')).toContainText(eventTitle);
+    for (const label of ['Category', 'Date', 'Venue', 'City']) {
+      await expect(detailRow(page, 'Event Details', label)).toHaveText(new RegExp(`^${label}\\s*[^\\s—]`));
+    }
 
     // -- Step 5: Verify customer details section --
-    await expect(page.getByText('Customer Details')).toBeVisible();
-    await expect(page.getByText('Test User')).toBeVisible();
+    await expect(detailRow(page, 'Customer Details', 'Name')).toContainText(CUSTOMER.name);
+    await expect(detailRow(page, 'Customer Details', 'Email')).toContainText(CUSTOMER.email);
+    await expect(detailRow(page, 'Customer Details', 'Phone')).toContainText(CUSTOMER.phone);
 
-    // -- Step 6: Verify payment summary section --
-    await expect(page.getByText('Payment Summary')).toBeVisible();
-    await expect(page.getByText('Total Paid')).toBeVisible();
+    // -- Step 6: Verify payment summary (one ticket, so total equals the event price) --
+    await expect(detailRow(page, 'Payment Summary', 'Tickets')).toHaveText(/^Tickets\s*1$/);
+    await expect(detailRow(page, 'Payment Summary', 'Price per ticket').getByText(eventPrice, { exact: true })).toBeVisible();
+    await expect(detailRow(page, 'Payment Summary', 'Total Paid').getByText(eventPrice, { exact: true })).toBeVisible();
 
-    // -- Step 7: Verify refund eligibility check button is present --
-    await expect(page.locator('#check-refund-btn')).toBeVisible();
+    // -- Step 7: Verify booking ID and refund eligibility check --
+    await expect(detailRow(page, 'Booking Information', 'Booking ID')).toContainText(`#${bookingId}`);
+    await expect(page.getByTestId('check-refund-btn')).toBeVisible();
   });
 
   // TC-006 ───────────────────────────────────────────────────────────────────

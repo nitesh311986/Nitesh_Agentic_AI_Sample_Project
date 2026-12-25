@@ -23,6 +23,10 @@ on:
   # Allow manual runs from the GitHub Actions UI
   workflow_dispatch:
 
+# The job only needs to read the code
+permissions:
+  contents: read
+
 concurrency:
   group: playwright-${{ github.ref }}
   cancel-in-progress: true
@@ -44,11 +48,11 @@ jobs:
     steps:
       # ── Checkout ─────────────────────────────────────────────────────────────
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # ── Node.js setup ─────────────────────────────────────────────────────────
       - name: Setup Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -66,18 +70,19 @@ jobs:
       # ── Run all Playwright tests ─────────────────────────────────────────────
       # Tests run against the live site defined in playwright.config.ts.
       # --reporter=html,line gives a browsable HTML report + inline line output.
-      # `|| true` ensures the artifact upload step always runs even if tests fail.
+      # --workers=1 because the specs share one test account and clear its bookings.
+      # A failing test fails the job; the upload step below still runs.
       - name: Run Playwright tests
-        run: npx playwright test --reporter=html,line
-        continue-on-error: true
+        run: npx playwright test --reporter=html,line --workers=1
 
       # ── Upload HTML report as artifact ───────────────────────────────────────
       # The report is generated in playwright-report/ by the html reporter.
       # Retained for 30 days so the team can review results after a run.
       - name: Upload Playwright HTML report
-        uses: actions/upload-artifact@v4
-        if: always()
+        uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}   # Upload on pass and on failure
         with:
           name: playwright-report-${{ github.run_id }}
           path: playwright-report/
+          if-no-files-found: error
           retention-days: 30

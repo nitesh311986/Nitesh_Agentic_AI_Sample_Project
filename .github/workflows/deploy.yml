@@ -59,6 +59,9 @@ jobs:
   # ╚═══════════════════════════════════════════════════════════════════════════
   pre-deploy-checks:
     name: Pre-deploy CI Checks
+    # Only the original repo has the server and its secrets. In any other copy this
+    # job is skipped, and `deploy` is skipped with it because it needs this job.
+    if: github.repository == 'rahulshettyacademy/eventhub'
     # Call the reusable CI workflow defined in ci.yml
     uses: ./.github/workflows/ci.yml
     # `secrets: inherit` passes all secrets from this workflow to ci.yml
